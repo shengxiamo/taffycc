@@ -1,0 +1,63 @@
+# Clion 默认生成的忽略项（保留）
+/shelf/
+/workspace.xml
+/httpRequests/
+/dataSources/
+/dataSources.local.xml
+
+# 构建目录（CMake 输出）
+/cmake-build-*/
+build/
+out/
+*.cmake
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
+
+# 编译产生的可执行文件、库、中间文件
+TaffyCC
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.o
+*.obj
+*.out
+*.ilk
+*.pdb
+
+# 测试与覆盖率
+*.gcno
+*.gcda
+*.gcov
+*.profraw
+
+# IDE 配置（除了 workspace.xml 外，还有一些）
+.idea/
+*.iml
+*.iws
+*.ipr
+*.swp
+*.swo
+*~
+.DS_Store
+.vscode/
+
+# 备份文件
+*.bak
+*.orig
+*.rej
+
+# LLVM 生成的文件（如果你的编译器输出 .ll 或 .s）
+*.ll
+*.bc
+*.s
+
+# 日志
+*.log
+
+# 用户配置（可能包含本地路径）
+cmake-build-debug/
+cmake-build-release/

@@ -5,6 +5,7 @@
 #ifndef LEXER_H
 #define LEXER_H
 
+#include <variant>
 #include <regex>
 
 namespace taffycc {
@@ -33,9 +34,30 @@ namespace taffycc {
         EndOfFile,
         Error
     };
+
+    struct Token {
+        TokenKind kind;
+        std::variant<std::monostate, std::string, int, float, char> value;
+    };
+
+
 class Lexer {
 public:
+    Lexer();
+    ~Lexer() = default;
+    void tokenize();
+private:
     std::string source_code;
+    size_t pos = 0;                              // 当前扫描位置
+    std::vector<std::pair<std::regex, TokenKind>> tokenPatterns;  // 产生 Token 的规则
+    std::vector<std::regex> skipPatterns;        // 跳过规则（空白、注释）
+    std::vector<Token> tokens;
+
+    void initPatterns();
+    void setSource(std::string source);
+    inline size_t trySkipLength();
+    std::pair<std::string, TokenKind> tryToken();
+
 };
 
 } // taffycc
