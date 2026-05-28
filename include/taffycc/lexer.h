@@ -45,7 +45,9 @@ class Lexer {
 public:
     Lexer();
     ~Lexer() = default;
+    void setSource(std::string source);
     void tokenize();
+    const std::vector<Token>& getTokens() const { return tokens; }
 private:
     std::string source_code;
     size_t pos = 0;                              // 当前扫描位置
@@ -54,7 +56,6 @@ private:
     std::vector<Token> tokens;
 
     void initPatterns();
-    void setSource(std::string source);
     inline size_t trySkipLength();
     std::pair<std::string, TokenKind> tryToken();
 
