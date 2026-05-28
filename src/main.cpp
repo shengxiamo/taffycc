@@ -2,7 +2,7 @@
 #include <fstream>
 #include <sstream>
 
-#include <../include/taffycc/lexer.h>
+#include <taffycc/lexer.h>
 int main(int argc, char* argv[]) {
     if (argc < 2) {
         std::cerr << "Usage: " << argv[0] << " <source_file>" << std::endl;
