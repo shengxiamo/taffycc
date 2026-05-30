@@ -4,6 +4,8 @@
 
 #include "taffycc/lexer.h"
 
+#include <cassert>
+
 namespace taffycc {
     Lexer::Lexer() {
         initPatterns();
@@ -86,7 +88,7 @@ namespace taffycc {
 
             // 字符字面量
             case TokenKind::CharLiteral:
-                tok.value = lexeme;
+                tok.value = parseCharLiteral(lexeme);
                 break;
 
             default:
@@ -183,5 +185,23 @@ namespace taffycc {
                                   }
         }
         return { "", TokenKind::Error };
+    }
+
+    char Lexer::parseCharLiteral(const std::string& lexeme) {
+        // 例如 "'a'", "'\n'", "'\\'", "'\''"
+        assert(lexeme.size() >= 3 && lexeme.front() == '\'' && lexeme.back() == '\'');
+        std::string inner = lexeme.substr(1, lexeme.size() - 2);
+        if (inner[0] == '\\') {
+            switch (inner[1]) {
+                case 'n':  return '\n';
+                case 't':  return '\t';
+                case 'r':  return '\r';
+                case '\\': return '\\';
+                case '\'': return '\'';
+                default:   return inner[1];
+            }
+        } else {
+            return inner[0];
+        }
     }
 } // taffycc

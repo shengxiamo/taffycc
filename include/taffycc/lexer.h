@@ -58,6 +58,7 @@ private:
     void initPatterns();
     inline size_t trySkipLength();
     std::pair<std::string, TokenKind> tryToken();
+    char parseCharLiteral(const std::string& lexeme);
 
 };
 
