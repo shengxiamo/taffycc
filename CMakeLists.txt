@@ -15,6 +15,9 @@ add_library(taffycc_lexer STATIC
 
 add_executable(TaffyCC
         src/main.cpp
+        include/taffycc/ast.h
+        src/parser/parser.cpp
+        include/taffycc/parser.h
 )
 target_link_libraries(TaffyCC PRIVATE taffycc_lexer)
 
