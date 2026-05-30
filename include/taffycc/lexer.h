@@ -41,27 +41,33 @@ namespace taffycc {
     };
 
 
-class Lexer {
-public:
-    Lexer();
-    ~Lexer() = default;
-    void setSource(std::string source);
-    void tokenize();
-    const std::vector<Token>& getTokens() const { return tokens; }
-private:
-    std::string source_code;
-    size_t pos = 0;                              // 当前扫描位置
-    std::vector<std::pair<std::regex, TokenKind>> tokenPatterns;  // 产生 Token 的规则
-    std::vector<std::regex> skipPatterns;        // 跳过规则（空白、注释）
-    std::vector<Token> tokens;
+    class Lexer {
+    public:
+        Lexer();
 
-    void initPatterns();
-    inline size_t trySkipLength();
-    std::pair<std::string, TokenKind> tryToken();
-    char parseCharLiteral(const std::string& lexeme);
+        ~Lexer() = default;
 
-};
+        void setSource(std::string source);
 
+        void tokenize();
+
+        const std::vector<Token> &getTokens() const { return tokens; }
+
+    private:
+        std::string source_code;
+        size_t pos = 0; // 当前扫描位置
+        std::vector<std::pair<std::regex, TokenKind> > tokenPatterns; // 产生 Token 的规则
+        std::vector<std::regex> skipPatterns; // 跳过规则（空白、注释）
+        std::vector<Token> tokens;
+
+        void initPatterns();
+
+        inline size_t trySkipLength();
+
+        std::pair<std::string, TokenKind> tryToken();
+
+        char parseCharLiteral(const std::string &lexeme);
+    };
 } // taffycc
 
 #endif //LEXER_H
