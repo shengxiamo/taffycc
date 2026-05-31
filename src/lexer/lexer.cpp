@@ -99,11 +99,15 @@ namespace taffycc {
             tokens.push_back(tok);
             pos += lexeme.size();
         }
+
+        // 末尾插入 EndOfFile
+        tokens.push_back({TokenKind::EndOfFile, std::monostate{}});
     }
 
     void Lexer::initPatterns() {
         skipPatterns.emplace_back(R"([ \t\n\r]+)");
         skipPatterns.emplace_back(R"(//[^\n]*)");
+        skipPatterns.emplace_back(R"(#[^\n]*)");       // 预处理指令: #include, #define 等
 
         // 关键字
         tokenPatterns.emplace_back(R"(int\b)", TokenKind::KwInt);

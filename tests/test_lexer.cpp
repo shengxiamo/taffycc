@@ -19,7 +19,7 @@ std::vector<Token> tokenize(const std::string& source) {
 // ---------- 关键字测试 ----------
 TEST(LexerTest, Keywords) {
     auto tokens = tokenize("int float char void if else for while return break continue putchar getchar");
-    ASSERT_EQ(tokens.size(), 13);
+    ASSERT_EQ(tokens.size(), 14);  // 13 keywords + EndOfFile
     EXPECT_EQ(tokens[0].kind, TokenKind::KwInt);
     EXPECT_EQ(tokens[1].kind, TokenKind::KwFloat);
     EXPECT_EQ(tokens[2].kind, TokenKind::KwChar);
@@ -38,7 +38,7 @@ TEST(LexerTest, Keywords) {
 // ---------- 标识符测试 ----------
 TEST(LexerTest, Identifiers) {
     auto tokens = tokenize("x y123 _test foo_bar");
-    ASSERT_EQ(tokens.size(), 4);
+    ASSERT_EQ(tokens.size(), 5);  // 4 identifiers + EndOfFile
     EXPECT_EQ(tokens[0].kind, TokenKind::Identifier);
     EXPECT_EQ(std::get<std::string>(tokens[0].value), "x");
     EXPECT_EQ(std::get<std::string>(tokens[1].value), "y123");
@@ -49,7 +49,7 @@ TEST(LexerTest, Identifiers) {
 // ---------- 整数和浮点数字面量 ----------
 TEST(LexerTest, NumericLiterals) {
     auto tokens = tokenize("42 0 3.14 10.0");
-    ASSERT_EQ(tokens.size(), 4);
+    ASSERT_EQ(tokens.size(), 5);  // 4 literals + EndOfFile
     EXPECT_EQ(tokens[0].kind, TokenKind::IntLiteral);
     EXPECT_EQ(std::get<int>(tokens[0].value), 42);
     EXPECT_EQ(tokens[1].kind, TokenKind::IntLiteral);
@@ -63,7 +63,7 @@ TEST(LexerTest, NumericLiterals) {
 // ---------- 字符字面量（含转义） ----------
 TEST(LexerTest, CharLiterals) {
     auto tokens = tokenize("'a' '\\n' '\\\\' '\\''");
-    ASSERT_EQ(tokens.size(), 4);
+    ASSERT_EQ(tokens.size(), 5);  // 4 char literals + EndOfFile
     EXPECT_EQ(tokens[0].kind, TokenKind::CharLiteral);
     EXPECT_EQ(std::get<char>(tokens[0].value), 'a');
     EXPECT_EQ(tokens[1].kind, TokenKind::CharLiteral);
@@ -77,7 +77,7 @@ TEST(LexerTest, CharLiterals) {
 // ---------- 运算符和分隔符 ----------
 TEST(LexerTest, OperatorsAndDelimiters) {
     auto tokens = tokenize("+ - * / % = == != < > <= >= && || ! ; , ( ) { }");
-    ASSERT_EQ(tokens.size(), 21);
+    ASSERT_EQ(tokens.size(), 22);  // 21 operators + EndOfFile
     EXPECT_EQ(tokens[0].kind, TokenKind::Plus);
     EXPECT_EQ(tokens[1].kind, TokenKind::Minus);
     EXPECT_EQ(tokens[2].kind, TokenKind::Star);
@@ -104,7 +104,7 @@ TEST(LexerTest, OperatorsAndDelimiters) {
 // ---------- 注释被跳过 ----------
 TEST(LexerTest, CommentsAreSkipped) {
     auto tokens = tokenize("int a; // comment\nfloat b;");
-    ASSERT_EQ(tokens.size(), 6); // int, a, ;, float, b, ;
+    ASSERT_EQ(tokens.size(), 7); // int, a, ;, float, b, ;, EndOfFile
     EXPECT_EQ(tokens[3].kind, TokenKind::KwFloat);
 }
 

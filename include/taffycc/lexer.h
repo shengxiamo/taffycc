@@ -38,6 +38,14 @@ namespace taffycc {
     struct Token {
         TokenKind kind;
         std::variant<std::monostate, std::string, int, float, char> value;
+
+        // ---- 便捷取值（调用者需保证 kind 匹配） ----
+        [[nodiscard]] bool is(TokenKind k) const { return kind == k; }
+
+        [[nodiscard]] const std::string& asString() const { return std::get<std::string>(value); }
+        [[nodiscard]] int               asInt()    const { return std::get<int>(value); }
+        [[nodiscard]] float             asFloat()  const { return std::get<float>(value); }
+        [[nodiscard]] char              asChar()   const { return std::get<char>(value); }
     };
 
 
