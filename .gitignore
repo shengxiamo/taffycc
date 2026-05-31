@@ -1,0 +1,49 @@
+# === Build directories ===
+build/
+cmake-build-*/
+out/
+
+# === CMake generated files ===
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+CTestTestfile.cmake
+cmake_install.cmake
+Makefile
+*.cmake
+!cmake/
+!**/CMakeLists.txt
+
+# === IDE - CLion / JetBrains ===
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# === Compiled objects & libraries ===
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exp
+*.ilk
+*.pdb
+
+# === Executables ===
+*.exe
+*.out
+*.app
+
+# === Compiled assembly ===
+*.s
+*.asm
+
+# === OS files ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
