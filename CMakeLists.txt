@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(taffycc)
+project(TaffyCC)
 
 set(CMAKE_CXX_STANDARD 20)
 
@@ -29,10 +29,10 @@ add_library(taffycc_codegen STATIC
 )
 target_link_libraries(taffycc_codegen PUBLIC ${LLVM_LIBS})
 
-add_executable(TaffyCC
+add_executable(taffycc
         src/main.cpp
 )
-target_link_libraries(TaffyCC PRIVATE taffycc_parser taffycc_codegen ${LLVM_LIBS})
+target_link_libraries(taffycc PRIVATE taffycc_parser taffycc_codegen ${LLVM_LIBS})
 
 enable_testing()
 find_package(GTest REQUIRED)  # 系统安装的 gtest
