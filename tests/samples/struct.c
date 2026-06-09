@@ -10,6 +10,6 @@ int main(){
     struct student Li={"Li ping",5,18,{80,90,100,86,95}};
     while (i < 5) { if (Li.score[i] > max) { max = Li.score[i];}
 i++; }
-    printf("%d", max);
+    printf("%d\n", max);
     return 0;
 }

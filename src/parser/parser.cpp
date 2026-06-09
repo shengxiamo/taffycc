@@ -40,7 +40,7 @@ static BinaryOp tokenToBinaryOp(TokenKind kind) {
 Parser::Parser(const std::vector<Token>& tokens) : tokens(tokens), pos(0) {}
 
 void Parser::error(const std::string& msg) {
-    errors.push_back(msg);
+    errors.push_back("[token " + std::to_string(pos) + "] " + msg);
 }
 
 void Parser::synchronize() {
@@ -52,6 +52,8 @@ void Parser::synchronize() {
     }
     if (pos < tokens.size() && tokens[pos].kind == TokenKind::Semicolon)
         pos++; // 跳过分号
+    else if (pos < tokens.size() && tokens[pos].kind == TokenKind::RBrace)
+        pos++; // 跳过右花括号
 }
 
 const Token& Parser::peek() const {
@@ -80,11 +82,88 @@ bool Parser::match(TokenKind kind) {
 
 // ---------- 类型解析 ----------
 TypeKind Parser::parseType() {
+    if (match(TokenKind::KwStruct)) {
+        // struct TypeName — 消费 struct 关键字和类型名
+        if (!check(TokenKind::Identifier))
+            throw std::runtime_error("Expected struct name after 'struct'");
+        advance(); // 消费结构体名（不存储，由调用方处理）
+        return TypeKind::Struct;
+    }
     if (match(TokenKind::KwInt))   return TypeKind::Int;
     if (match(TokenKind::KwFloat)) return TypeKind::Float;
     if (match(TokenKind::KwChar))  return TypeKind::Char;
     if (match(TokenKind::KwVoid))  return TypeKind::Void;
-    throw std::runtime_error("Expected type (int/float/char/void)");
+    throw std::runtime_error("Expected type (int/float/char/void/struct)");
+}
+
+// 解析 struct 类型名，返回结构体名（用于变量声明）
+std::string Parser::parseStructType() {
+    if (!match(TokenKind::KwStruct))
+        throw std::runtime_error("Expected 'struct'");
+    if (!check(TokenKind::Identifier))
+        throw std::runtime_error("Expected struct name after 'struct'");
+    return advance().asString();
+}
+
+// 解析 struct 定义: struct id { fields... } ;
+void Parser::parseStructDef() {
+    // 'struct' 已被消费，当前在结构名
+    if (!check(TokenKind::Identifier))
+        throw std::runtime_error("Expected struct name");
+    std::string name = advance().asString();
+
+    if (!match(TokenKind::LBrace))
+        throw std::runtime_error("Expected '{' after struct name");
+
+    StructInfo info;
+    info.name = name;
+    int offset = 0;
+
+    while (!check(TokenKind::RBrace) && !check(TokenKind::EndOfFile)) {
+        StructField field;
+        field.type = parseType();  // 字段类型（可能是 struct）
+
+        // 处理指针: Type *name
+        bool isPointer = false;
+        if (match(TokenKind::Star)) {
+            isPointer = true;
+        }
+
+        if (!check(TokenKind::Identifier))
+            throw std::runtime_error("Expected field name");
+        field.name = advance().asString();
+
+        // 处理数组: name[size]
+        field.arraySize = 0;
+        if (match(TokenKind::LBracket)) {
+            if (!check(TokenKind::IntLiteral))
+                throw std::runtime_error("Expected array size");
+            field.arraySize = advance().asInt();
+            if (!match(TokenKind::RBracket))
+                throw std::runtime_error("Expected ']'");
+        }
+
+        if (!match(TokenKind::Semicolon))
+            throw std::runtime_error("Expected ';' after field");
+
+        // 计算字段大小和偏移
+        int fieldSize = 4;  // 默认 int/float 大小
+        if (isPointer) fieldSize = 8;  // x86-64 指针
+        if (field.arraySize > 0) fieldSize *= field.arraySize;
+        if (field.type == TypeKind::Char && !isPointer && field.arraySize == 0) fieldSize = 1;
+
+        field.offset = offset;
+        offset += fieldSize;
+        info.fields.push_back(field);
+    }
+
+    info.totalSize = offset;
+    structDefs[name] = info;
+
+    if (!match(TokenKind::RBrace))
+        throw std::runtime_error("Expected '}' at end of struct");
+    if (!match(TokenKind::Semicolon))
+        throw std::runtime_error("Expected ';' after struct definition");
 }
 
 // ---------- 函数参数 ----------
@@ -127,6 +206,16 @@ std::unique_ptr<Program> Parser::parse() {
 
 void Parser::parseTopLevel(Program& prog) {
     try {
+        // 结构体定义: struct id { ... } ;
+        if (check(TokenKind::KwStruct)) {
+            // 向前看：struct id { 是定义，struct id id 是变量声明
+            if (pos + 2 < tokens.size() && tokens[pos+2].kind == TokenKind::LBrace) {
+                advance(); // 消费 struct
+                parseStructDef();
+                return;
+            }
+        }
+
         TypeKind type = parseType();
         if (!check(TokenKind::Identifier)) {
             error("Expected identifier after type");
@@ -192,9 +281,10 @@ std::unique_ptr<BlockStmt> Parser::parseBlock() {
 // ---------- 语句分发 ----------
 std::unique_ptr<Stmt> Parser::parseStatement() {
     try {
-        // 变量声明
+        // 变量声明（包括 struct 变量声明）
         if (check(TokenKind::KwInt) || check(TokenKind::KwFloat) ||
-            check(TokenKind::KwChar) || check(TokenKind::KwVoid)) {
+            check(TokenKind::KwChar) || check(TokenKind::KwVoid) ||
+            check(TokenKind::KwStruct)) {
             return parseVarDecl();
         }
     // 赋值语句（需要向前看）
@@ -253,8 +343,12 @@ std::unique_ptr<Stmt> Parser::parseVarDecl() {
     std::string name = advance().asString();
 
     std::unique_ptr<Expr> init = nullptr;
-    if (match(TokenKind::Assign))
-        init = parseExpression();
+    if (match(TokenKind::Assign)) {
+        if (check(TokenKind::LBrace))
+            init = parseInitList();
+        else
+            init = parseExpression();
+    }
 
     // 单变量声明
     if (!check(TokenKind::Comma)) {
@@ -273,8 +367,12 @@ std::unique_ptr<Stmt> Parser::parseVarDecl() {
             throw std::runtime_error("Expected variable name after ','");
         std::string varName = advance().asString();
         std::unique_ptr<Expr> varInit = nullptr;
-        if (match(TokenKind::Assign))
-            varInit = parseExpression();
+        if (match(TokenKind::Assign)) {
+            if (check(TokenKind::LBrace))
+                varInit = parseInitList();
+            else
+                varInit = parseExpression();
+        }
         decls.push_back(std::make_unique<VarDeclStmt>(type, varName, std::move(varInit)));
     }
 
@@ -335,7 +433,8 @@ std::unique_ptr<Stmt> Parser::parseForStmt() {
 
     // ForInit
     if (check(TokenKind::KwInt) || check(TokenKind::KwFloat) ||
-        check(TokenKind::KwChar) || check(TokenKind::KwVoid)) {
+        check(TokenKind::KwChar) || check(TokenKind::KwVoid) ||
+        check(TokenKind::KwStruct)) {
         // 声明初始化：int i = 0
         // parseVarDecl 会消费尾部的 ';'，正好作为 ForInit 的分隔符
         forNode->init.push_back(parseVarDecl());
@@ -485,6 +584,10 @@ std::unique_ptr<Expr> Parser::parseUnary() {
 }
 
 std::unique_ptr<Expr> Parser::parsePrimary() {
+    // 字符串字面量
+    if (match(TokenKind::StringLiteral)) {
+        return std::make_unique<StringLiteral>(tokens[pos-1].asString());
+    }
     // 整数字面量
     if (match(TokenKind::IntLiteral)) {
         return std::make_unique<IntLiteral>(tokens[pos-1].asInt());
@@ -497,31 +600,24 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
     if (match(TokenKind::CharLiteral)) {
         return std::make_unique<CharLiteral>(tokens[pos-1].asChar());
     }
+    // 初始化列表
+    if (check(TokenKind::LBrace)) {
+        return parseInitList();
+    }
     // 标识符（变量引用 或 函数调用）
     // PrimaryExpr → id PrimaryTail
     // PrimaryTail → ( Args ) | ε
     if (match(TokenKind::Identifier)) {
         std::string idName = tokens[pos-1].asString();
-        if (match(TokenKind::LParen)) {
-            // 函数调用: id ( Args )
-            std::vector<std::unique_ptr<Expr>> args;
-            if (!check(TokenKind::RParen)) {
-                args.push_back(parseExpression());
-                while (match(TokenKind::Comma))
-                    args.push_back(parseExpression());
-            }
-            if (!match(TokenKind::RParen))
-                throw std::runtime_error("Expected ')' after function arguments");
-            return std::make_unique<CallExpr>(idName, std::move(args));
-        }
-        return std::make_unique<Variable>(idName);
+        auto base = std::make_unique<Variable>(idName);
+        return parsePostfix(std::move(base));
     }
     // 括号
     if (match(TokenKind::LParen)) {
         auto expr = parseExpression();
         if (!match(TokenKind::RParen))
             throw std::runtime_error("Expected ')'");
-        return expr;
+        return parsePostfix(std::move(expr));
     }
     // putchar 调用
     if (match(TokenKind::KwPutchar)) {
@@ -543,5 +639,82 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
         return std::make_unique<CallExpr>("getchar", std::vector<std::unique_ptr<Expr>>{});
     }
     throw std::runtime_error("Unexpected token in expression");
+}
+
+// 后缀运算符: [expr], .id, (args), ++
+std::unique_ptr<Expr> Parser::parsePostfix(std::unique_ptr<Expr> base) {
+    while (true) {
+        if (match(TokenKind::LBracket)) {
+            // 数组下标: base[expr]
+            auto index = parseExpression();
+            if (!match(TokenKind::RBracket))
+                throw std::runtime_error("Expected ']'");
+            base = std::make_unique<SubscriptExpr>(std::move(base), std::move(index));
+        } else if (match(TokenKind::Dot)) {
+            // 成员访问: base.id
+            if (!check(TokenKind::Identifier))
+                throw std::runtime_error("Expected member name after '.'");
+            std::string member = advance().asString();
+            base = std::make_unique<MemberExpr>(std::move(base), std::move(member));
+        } else if (match(TokenKind::LParen)) {
+            // 函数调用: base(args)
+            std::vector<std::unique_ptr<Expr>> args;
+            if (!check(TokenKind::RParen)) {
+                args.push_back(parseExpression());
+                while (match(TokenKind::Comma))
+                    args.push_back(parseExpression());
+            }
+            if (!match(TokenKind::RParen))
+                throw std::runtime_error("Expected ')' after function arguments");
+            // base 必须是 Variable
+            if (auto* var = dynamic_cast<Variable*>(base.get())) {
+                return std::make_unique<CallExpr>(var->name, std::move(args));
+            }
+            throw std::runtime_error("Invalid function call target");
+        } else if (check(TokenKind::Plus) && pos + 1 < tokens.size()
+                   && tokens[pos + 1].kind == TokenKind::Plus) {
+            // i++ → i = i + 1 (后缀自增)
+            advance(); // 消费第一个 +
+            advance(); // 消费第二个 +
+            if (auto* var = dynamic_cast<Variable*>(base.get())) {
+                auto addExpr = std::make_unique<BinaryExpr>(BinaryOp::Add,
+                    std::make_unique<Variable>(var->name),
+                    std::make_unique<IntLiteral>(1));
+                base = std::make_unique<AssignExpr>(var->name, std::move(addExpr));
+            } else {
+                throw std::runtime_error("Invalid ++ target");
+            }
+        } else {
+            break;
+        }
+    }
+    return base;
+}
+
+// 初始化列表: { expr, expr, ... }
+std::unique_ptr<Expr> Parser::parseInitList() {
+    if (!match(TokenKind::LBrace))
+        throw std::runtime_error("Expected '{'");
+    std::vector<std::unique_ptr<Expr>> values;
+    if (!check(TokenKind::RBrace)) {
+        if (check(TokenKind::LBrace))
+            values.push_back(parseInitList());
+        else if (check(TokenKind::StringLiteral))
+            values.push_back(std::make_unique<StringLiteral>(advance().asString()));
+        else
+            values.push_back(parseExpression());
+        while (match(TokenKind::Comma)) {
+            if (check(TokenKind::RBrace)) break;  // 允许尾随逗号
+            if (check(TokenKind::LBrace))
+                values.push_back(parseInitList());
+            else if (check(TokenKind::StringLiteral))
+                values.push_back(std::make_unique<StringLiteral>(advance().asString()));
+            else
+                values.push_back(parseExpression());
+        }
+    }
+    if (!match(TokenKind::RBrace))
+        throw std::runtime_error("Expected '}'");
+    return std::make_unique<InitListExpr>(std::move(values));
 }
 } // taffycc

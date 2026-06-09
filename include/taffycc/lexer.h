@@ -14,7 +14,7 @@ namespace taffycc {
         KwInt, KwFloat, KwChar, KwVoid,
         KwIf, KwElse, KwFor, KwWhile,
         KwReturn, KwBreak, KwContinue,
-        KwPutchar, KwGetchar,
+        KwPutchar, KwGetchar, KwStruct,
 
         // 运算符
         Eq, Neq, Le, Ge, And, Or,
@@ -23,9 +23,10 @@ namespace taffycc {
 
         // 分隔符
         Semicolon, Comma, LParen, RParen, LBrace, RBrace,
+        LBracket, RBracket, Dot,
 
         // 字面量
-        FloatLiteral, IntLiteral, CharLiteral,
+        FloatLiteral, IntLiteral, CharLiteral, StringLiteral,
 
         // 标识符
         Identifier,
@@ -75,6 +76,7 @@ namespace taffycc {
         std::pair<std::string, TokenKind> tryToken();
 
         char parseCharLiteral(const std::string &lexeme);
+        std::string parseStringLiteral(const std::string &lexeme);
     };
 } // taffycc
 

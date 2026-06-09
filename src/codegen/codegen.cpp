@@ -49,6 +49,7 @@ llvm::Type* LLVMCodeGen::toLLVMType(TypeKind tk) {
         case TypeKind::Float: return floatTy();
         case TypeKind::Char:  return charTy();
         case TypeKind::Void:  return voidTy();
+        case TypeKind::Struct: return llvm::ArrayType::get(charTy(), 0);  // opaque, 实际分配时用具体大小
     }
     return int32Ty();
 }
@@ -62,6 +63,10 @@ void LLVMCodeGen::declareBuiltins() {
     // int getchar()
     auto* getTy = llvm::FunctionType::get(int32Ty(), {}, false);
     getcharFunc = module->getOrInsertFunction("getchar", getTy);
+
+    // int printf(const char*, ...)
+    auto* printfTy = llvm::FunctionType::get(int32Ty(), {llvm::PointerType::get(charTy(), 0)}, true);
+    printfFunc = module->getOrInsertFunction("printf", printfTy);
 }
 
 // ============================================================
@@ -166,6 +171,79 @@ void LLVMCodeGen::visit(BlockStmt& b) {
 }
 
 void LLVMCodeGen::visit(VarDeclStmt& v) {
+    if (v.type == TypeKind::Struct) {
+        // 结构体变量：分配 i8 数组
+        if (!structDefs) throw std::runtime_error("No struct definitions available");
+
+        // 查找结构体名（从初始化列表推断）
+        std::string structName;
+        if (structDefs->size() == 1) {
+            structName = structDefs->begin()->first;
+        }
+
+        auto it = structDefs->find(structName);
+        if (it == structDefs->end())
+            throw std::runtime_error("Unknown struct type");
+
+        int totalSize = it->second.totalSize;
+        auto* arrayTy = llvm::ArrayType::get(charTy(), totalSize);
+        auto* alloca = builder->CreateAlloca(arrayTy, nullptr, v.name);
+        structVars[v.name] = {alloca, structName};
+
+        // 处理初始化列表
+        if (v.init) {
+            if (auto* initList = dynamic_cast<InitListExpr*>(v.init.get())) {
+                int offset = 0;
+                auto fields = it->second.fields;
+                for (size_t fi = 0; fi < fields.size() && fi < initList->values.size(); ++fi) {
+                    auto& field = fields[fi];
+                    auto& val = initList->values[fi];
+
+                    if (auto* nestedInit = dynamic_cast<InitListExpr*>(val.get())) {
+                        // 数组初始化: field 是数组
+                        for (size_t ai = 0; ai < nestedInit->values.size(); ++ai) {
+                            nestedInit->values[ai]->accept(*this);
+                            auto* elemVal = popLast();
+                            int elemOffset = offset + ai * 4;
+                            auto* gep = builder->CreateGEP(arrayTy, alloca,
+                                {builder->getInt32(0), builder->getInt32(elemOffset)});
+                            // 转换为 i32* 并 store
+                            auto* ptr = builder->CreateBitCast(gep, llvm::PointerType::get(int32Ty(), 0));
+                            if (elemVal->getType() != int32Ty())
+                                elemVal = builder->CreateSExt(elemVal, int32Ty(), "ext");
+                            builder->CreateStore(elemVal, ptr);
+                        }
+                        offset = field.offset + field.arraySize * 4;
+                    } else if (auto* strLit = dynamic_cast<StringLiteral*>(val.get())) {
+                        // 字符串初始化 char* 字段: 创建全局字符串并存储指针
+                        auto* strVal = builder->CreateGlobalStringPtr(strLit->val, "str");
+                        int fieldSize = 8; // pointer size
+                        auto* gep = builder->CreateGEP(arrayTy, alloca,
+                            {builder->getInt32(0), builder->getInt32(offset)});
+                        auto* ptr = builder->CreateBitCast(gep, llvm::PointerType::get(int32Ty(), 0));
+                        // Store pointer as two i32s (for simplicity, just store the raw pointer)
+                        auto* ptrAsInt = builder->CreatePtrToInt(strVal, int32Ty(), "ptr2int");
+                        builder->CreateStore(ptrAsInt, ptr);
+                        offset = field.offset + fieldSize;
+                    } else {
+                        // 标量字段
+                        val->accept(*this);
+                        auto* elemVal = popLast();
+                        int fieldSize = (field.type == TypeKind::Char) ? 1 : 4;
+                        auto* gep = builder->CreateGEP(arrayTy, alloca,
+                            {builder->getInt32(0), builder->getInt32(offset)});
+                        auto* ptr = builder->CreateBitCast(gep, llvm::PointerType::get(int32Ty(), 0));
+                        if (elemVal->getType() != int32Ty())
+                            elemVal = builder->CreateSExt(elemVal, int32Ty(), "ext");
+                        builder->CreateStore(elemVal, ptr);
+                        offset = field.offset + fieldSize;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
     auto* alloca = builder->CreateAlloca(toLLVMType(v.type), nullptr, v.name);
     addVar(v.name, alloca);
 
@@ -175,6 +253,9 @@ void LLVMCodeGen::visit(VarDeclStmt& v) {
         // 类型转换：char literal → sext to i32 if needed
         if (val->getType() == charTy() && toLLVMType(v.type) == int32Ty())
             val = builder->CreateSExt(val, int32Ty(), "ext");
+        // i1 → i32 (比较结果)
+        else if (val->getType()->isIntegerTy(1) && toLLVMType(v.type)->isIntegerTy(32))
+            val = builder->CreateZExt(val, int32Ty(), "zext");
         else if (val->getType()->isIntegerTy() && toLLVMType(v.type) == floatTy())
             val = builder->CreateSIToFP(val, floatTy(), "conv");
         else if (val->getType()->isFloatingPointTy() && toLLVMType(v.type)->isIntegerTy())
@@ -351,6 +432,13 @@ void LLVMCodeGen::visit(Variable& v) {
         return;
     }
 
+    // 结构体变量（返回 alloca 指针用于成员访问）
+    auto svIt = structVars.find(v.name);
+    if (svIt != structVars.end()) {
+        setLast(svIt->second.first);  // 返回 alloca
+        return;
+    }
+
     // 再查全局变量
     auto git = globalVars.find(v.name);
     if (git != globalVars.end()) {
@@ -453,6 +541,9 @@ void LLVMCodeGen::visit(CallExpr& c) {
         setLast(builder->CreateCall(putcharFunc, {val}, "putchar"));
     } else if (c.callee == "getchar") {
         setLast(builder->CreateCall(getcharFunc, {}, "getchar"));
+    } else if (c.callee == "printf") {
+        // printf(format, ...) → 调用 @printf(i8*, ...)
+        setLast(builder->CreateCall(printfFunc, args, "printf"));
     } else {
         // 普通函数调用
         auto* func = module->getFunction(c.callee);
@@ -471,7 +562,9 @@ void LLVMCodeGen::visit(AssignExpr& a) {
         // 类型适配
         auto* destTy = alloca->getAllocatedType();
         if (val->getType() != destTy) {
-            if (destTy->isIntegerTy() && val->getType()->isIntegerTy())
+            if (destTy->isIntegerTy() && val->getType()->isIntegerTy(1))
+                val = builder->CreateZExt(val, destTy, "zext");
+            else if (destTy->isIntegerTy() && val->getType()->isIntegerTy())
                 val = builder->CreateSExtOrTrunc(val, destTy, "cast");
             else if (destTy->isFloatingPointTy() && val->getType()->isIntegerTy())
                 val = builder->CreateSIToFP(val, destTy, "cast");
@@ -497,6 +590,108 @@ void LLVMCodeGen::visit(AssignExpr& a) {
     }
 
     throw std::runtime_error("Assignment to undeclared variable: " + a.name);
+}
+
+// ============================================================
+// 新增表达式
+// ============================================================
+
+int LLVMCodeGen::getFieldOffset(const std::string& structName, const std::string& fieldName) {
+    if (!structDefs) throw std::runtime_error("No struct definitions");
+    auto it = structDefs->find(structName);
+    if (it == structDefs->end())
+        throw std::runtime_error("Unknown struct: " + structName);
+    for (auto& field : it->second.fields) {
+        if (field.name == fieldName)
+            return field.offset;
+    }
+    throw std::runtime_error("Unknown field: " + fieldName + " in struct " + structName);
+}
+
+void LLVMCodeGen::visit(StringLiteral& s) {
+    // 创建全局字符串常量，返回 i8* 指针
+    auto* strVal = builder->CreateGlobalStringPtr(s.val, "str");
+    setLast(strVal);
+}
+
+void LLVMCodeGen::visit(SubscriptExpr& s) {
+    s.base->accept(*this);
+    auto* baseVal = popLast();
+    s.index->accept(*this);
+    auto* idxVal = popLast();
+
+    // 确保 index 是 i32
+    if (idxVal->getType() != int32Ty())
+        idxVal = builder->CreateSExt(idxVal, int32Ty(), "idxext");
+
+    // baseVal 应该是一个指向 i32 数组的指针
+    // 使用 GEP: getelementptr inbounds [N x i32], [N x i32]* %base, i32 0, i32 %idx
+    auto* ptrTy = llvm::PointerType::get(int32Ty(), 0);
+    auto* ptr = builder->CreateBitCast(baseVal, ptrTy);
+    auto* gep = builder->CreateGEP(int32Ty(), ptr, idxVal, "arrgep");
+    auto* loaded = builder->CreateLoad(int32Ty(), gep, "arrload");
+    setLast(loaded);
+}
+
+void LLVMCodeGen::visit(MemberExpr& m) {
+    // 获取结构体变量名
+    std::string varName;
+    if (auto* var = dynamic_cast<Variable*>(m.base.get())) {
+        varName = var->name;
+    } else {
+        throw std::runtime_error("Member access on non-variable");
+    }
+
+    auto svIt = structVars.find(varName);
+    if (svIt == structVars.end())
+        throw std::runtime_error("Not a struct variable: " + varName);
+
+    auto* alloca = svIt->second.first;
+    auto& structName = svIt->second.second;
+    int offset = getFieldOffset(structName, m.member);
+
+    // 获取字段信息
+    auto sit = structDefs->find(structName);
+    if (sit == structDefs->end())
+        throw std::runtime_error("Unknown struct: " + structName);
+
+    const StructField* fieldInfo = nullptr;
+    for (auto& f : sit->second.fields) {
+        if (f.name == m.member) { fieldInfo = &f; break; }
+    }
+    if (!fieldInfo) throw std::runtime_error("Field not found: " + m.member);
+
+    auto* arrayTy = llvm::ArrayType::get(charTy(), sit->second.totalSize);
+
+    // 对于数组成员，返回指向第一个元素的指针（用于后续下标）
+    if (fieldInfo->arraySize > 0) {
+        auto* gep = builder->CreateGEP(arrayTy, alloca,
+            {builder->getInt32(0), builder->getInt32(offset)});
+        auto* ptr = builder->CreateBitCast(gep, llvm::PointerType::get(int32Ty(), 0));
+        setLast(ptr);
+    } else {
+        // 标量字段：加载值
+        auto* gep = builder->CreateGEP(arrayTy, alloca,
+            {builder->getInt32(0), builder->getInt32(offset)});
+        auto* ptr = builder->CreateBitCast(gep, llvm::PointerType::get(int32Ty(), 0));
+        auto* loaded = builder->CreateLoad(int32Ty(), ptr, "fldload");
+        setLast(loaded);
+    }
+}
+
+void LLVMCodeGen::visit(InitListExpr& il) {
+    // InitListExpr 本身不产生值，由 VarDeclStmt 处理
+    // 如果作为独立表达式出现，只求值最后一个元素
+    for (auto& v : il.values) {
+        v->accept(*this);
+    }
+    // 返回最后一个值（如果存在）
+    if (!il.values.empty()) {
+        popLast(); // 丢弃中间值
+        il.values.back()->accept(*this);
+    } else {
+        setLast(llvm::ConstantInt::get(int32Ty(), 0));
+    }
 }
 
 } // namespace taffycc

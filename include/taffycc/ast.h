@@ -19,7 +19,7 @@ namespace taffycc {
 // 基础枚举
 // ============================================================
 
-enum class TypeKind { Int, Float, Char, Void };
+enum class TypeKind { Int, Float, Char, Void, Struct };
 
 enum class BinaryOp {
     Add, Sub, Mul, Div, Mod,        // 算术
@@ -62,6 +62,10 @@ public:
     virtual void visit(class UnaryExpr&)     = 0;
     virtual void visit(class CallExpr&)      = 0;
     virtual void visit(class AssignExpr&)    = 0;
+    virtual void visit(class StringLiteral&) = 0;
+    virtual void visit(class SubscriptExpr&) = 0;
+    virtual void visit(class MemberExpr&)    = 0;
+    virtual void visit(class InitListExpr&)  = 0;
 };
 
 // ============================================================
@@ -161,6 +165,49 @@ public:
     std::vector<std::unique_ptr<Expr>> args;     // 实参列表 (Args)
     CallExpr(std::string name, std::vector<std::unique_ptr<Expr>> a)
         : callee(std::move(name)), args(std::move(a)) {}
+    void accept(ASTVisitor& v) override { v.visit(*this); }
+};
+
+// --- 字符串字面量 ---
+class StringLiteral final : public Expr {
+public:
+    std::string val;
+    explicit StringLiteral(std::string v) : val(std::move(v)) {}
+    void accept(ASTVisitor& v) override { v.visit(*this); }
+};
+
+// --- 数组下标 ---
+// PrimaryExpr [ Expr ]
+
+class SubscriptExpr final : public Expr {
+public:
+    std::unique_ptr<Expr> base;
+    std::unique_ptr<Expr> index;
+    SubscriptExpr(std::unique_ptr<Expr> b, std::unique_ptr<Expr> i)
+        : base(std::move(b)), index(std::move(i)) {}
+    void accept(ASTVisitor& v) override { v.visit(*this); }
+};
+
+// --- 成员访问 ---
+// PrimaryExpr . id
+
+class MemberExpr final : public Expr {
+public:
+    std::unique_ptr<Expr> base;
+    std::string member;
+    MemberExpr(std::unique_ptr<Expr> b, std::string m)
+        : base(std::move(b)), member(std::move(m)) {}
+    void accept(ASTVisitor& v) override { v.visit(*this); }
+};
+
+// --- 初始化列表 ---
+// { Expr, Expr, ... }  用于数组/结构体初始化
+
+class InitListExpr final : public Expr {
+public:
+    std::vector<std::unique_ptr<Expr>> values;
+    explicit InitListExpr(std::vector<std::unique_ptr<Expr>> v)
+        : values(std::move(v)) {}
     void accept(ASTVisitor& v) override { v.visit(*this); }
 };
 
@@ -500,6 +547,28 @@ private:
         open("AssignExpr");
         pad(); out << "lhs: '" << a.name << "'\n";
         pad(); out << "rhs:\n"; ++indent; a.value->accept(*this); --indent;
+        close();
+    }
+
+    void visit(StringLiteral& s) override { pad(); out << "StringLiteral \"" << s.val << "\"\n"; }
+
+    void visit(SubscriptExpr& s) override {
+        open("SubscriptExpr");
+        pad(); out << "base:\n";  ++indent; s.base->accept(*this);  --indent;
+        pad(); out << "index:\n"; ++indent; s.index->accept(*this); --indent;
+        close();
+    }
+
+    void visit(MemberExpr& m) override {
+        open("MemberExpr");
+        pad(); out << "member: '" << m.member << "'\n";
+        pad(); out << "base:\n"; ++indent; m.base->accept(*this); --indent;
+        close();
+    }
+
+    void visit(InitListExpr& il) override {
+        open("InitListExpr");
+        for (auto& v : il.values) v->accept(*this);
         close();
     }
 };

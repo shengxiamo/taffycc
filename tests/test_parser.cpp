@@ -24,6 +24,18 @@ static std::unique_ptr<Program> parseSource(const std::string& source) {
     return parser.parse();
 }
 
+/// 解析源码并在有语法错误时抛出异常（用于错误处理测试）
+static std::unique_ptr<Program> parseSourceExpectError(const std::string& source) {
+    Lexer lexer;
+    lexer.setSource(source);
+    lexer.tokenize();
+    Parser parser(lexer.getTokens());
+    auto prog = parser.parse();
+    if (parser.hasErrors())
+        throw std::runtime_error(parser.getErrors()[0]);
+    return prog;
+}
+
 /// 取出 Program 中唯一的 FuncDecl
 static FuncDecl& getFunc(Program& p) {
     EXPECT_EQ(p.topLevels.size(), 1);
@@ -645,19 +657,19 @@ TEST(ParserTest, ForWithComplexCondition) {
 // ============================================================
 
 TEST(ParserTest, ErrorMissingReturnType) {
-    EXPECT_THROW(parseSource("main() { return 0; }"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("main() { return 0; }"), std::runtime_error);
 }
 
 TEST(ParserTest, ErrorMissingSemicolon) {
-    EXPECT_THROW(parseSource("int main() { int a return 0; }"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("int main() { int a return 0; }"), std::runtime_error);
 }
 
 TEST(ParserTest, ErrorUnmatchedParen) {
-    EXPECT_THROW(parseSource("int main() { return (1 + 2; }"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("int main() { return (1 + 2; }"), std::runtime_error);
 }
 
 TEST(ParserTest, ErrorMissingRParenIf) {
-    EXPECT_THROW(parseSource("int main() { if (a return 0; }"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("int main() { if (a return 0; }"), std::runtime_error);
 }
 
 // ============================================================
@@ -829,13 +841,13 @@ TEST(ParserTest, EmptyProgram) {
 // ============================================================
 
 TEST(ParserTest, ErrorMissingParamName) {
-    EXPECT_THROW(parseSource("int f(int) { return 0; }"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("int f(int) { return 0; }"), std::runtime_error);
 }
 
 TEST(ParserTest, ErrorMissingRParenAfterParams) {
-    EXPECT_THROW(parseSource("int f(int a { return 0; }"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("int f(int a { return 0; }"), std::runtime_error);
 }
 
 TEST(ParserTest, ErrorMissingCommaInGlobalDecl) {
-    EXPECT_THROW(parseSource("int a b;"), std::runtime_error);
+    EXPECT_THROW(parseSourceExpectError("int a b;"), std::runtime_error);
 }

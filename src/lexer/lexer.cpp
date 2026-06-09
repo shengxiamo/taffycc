@@ -46,6 +46,7 @@ namespace taffycc {
             case TokenKind::KwContinue:
             case TokenKind::KwPutchar:
             case TokenKind::KwGetchar:
+            case TokenKind::KwStruct:
             case TokenKind::Eq:
             case TokenKind::Neq:
             case TokenKind::Le:
@@ -67,6 +68,9 @@ namespace taffycc {
             case TokenKind::RParen:
             case TokenKind::LBrace:
             case TokenKind::RBrace:
+            case TokenKind::LBracket:
+            case TokenKind::RBracket:
+            case TokenKind::Dot:
             case TokenKind::Error:
                 tok.value = std::monostate{};
                 break;
@@ -91,6 +95,11 @@ namespace taffycc {
                 tok.value = parseCharLiteral(lexeme);
                 break;
 
+            // 字符串字面量
+            case TokenKind::StringLiteral:
+                tok.value = parseStringLiteral(lexeme);
+                break;
+
             default:
                 tok.value = std::monostate{};
                 break;
@@ -110,6 +119,7 @@ namespace taffycc {
         skipPatterns.emplace_back(R"(#[^\n]*)");       // 预处理指令: #include, #define 等
 
         // 关键字
+        tokenPatterns.emplace_back(R"(struct\b)", TokenKind::KwStruct);
         tokenPatterns.emplace_back(R"(int\b)", TokenKind::KwInt);
         tokenPatterns.emplace_back(R"(float\b)", TokenKind::KwFloat);
         tokenPatterns.emplace_back(R"(char\b)", TokenKind::KwChar);
@@ -132,7 +142,8 @@ namespace taffycc {
         tokenPatterns.emplace_back(R"(&&)", TokenKind::And);
         tokenPatterns.emplace_back(R"(\|\|)", TokenKind::Or);
 
-        // 字面量
+        // 字面量（字符串必须在浮点数之前，因为 " 不会匹配其他模式）
+        tokenPatterns.emplace_back(R"("([^"\\]|\\.)*")", TokenKind::StringLiteral);
         tokenPatterns.emplace_back(R"([0-9]+\.[0-9]+)", TokenKind::FloatLiteral);
         tokenPatterns.emplace_back(R"([0-9]+)", TokenKind::IntLiteral);
         tokenPatterns.emplace_back(R"('([^'\\]|\\.)')", TokenKind::CharLiteral);
@@ -156,6 +167,9 @@ namespace taffycc {
         tokenPatterns.emplace_back(R"(\))", TokenKind::RParen);
         tokenPatterns.emplace_back(R"(\{)", TokenKind::LBrace);
         tokenPatterns.emplace_back(R"(\})", TokenKind::RBrace);
+        tokenPatterns.emplace_back(R"(\[)", TokenKind::LBracket);
+        tokenPatterns.emplace_back(R"(\])", TokenKind::RBracket);
+        tokenPatterns.emplace_back(R"(\.)", TokenKind::Dot);
 
         // 错误回退（兜底）
         tokenPatterns.emplace_back(R"(.)", TokenKind::Error);
@@ -207,5 +221,28 @@ namespace taffycc {
         } else {
             return inner[0];
         }
+    }
+
+    std::string Lexer::parseStringLiteral(const std::string& lexeme) {
+        // 例如 "\"hello\"", "\"Li ping\"", "\"%d\""
+        assert(lexeme.size() >= 2 && lexeme.front() == '"' && lexeme.back() == '"');
+        std::string inner = lexeme.substr(1, lexeme.size() - 2);
+        std::string result;
+        for (size_t i = 0; i < inner.size(); ++i) {
+            if (inner[i] == '\\' && i + 1 < inner.size()) {
+                switch (inner[i + 1]) {
+                    case 'n':  result += '\n'; break;
+                    case 't':  result += '\t'; break;
+                    case 'r':  result += '\r'; break;
+                    case '\\': result += '\\'; break;
+                    case '"':  result += '"'; break;
+                    default:   result += inner[i + 1]; break;
+                }
+                ++i;
+            } else {
+                result += inner[i];
+            }
+        }
+        return result;
     }
 } // taffycc

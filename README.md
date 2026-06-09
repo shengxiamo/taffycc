@@ -15,8 +15,10 @@
    - 1.2 [语法分析的形式化基础](#12-语法分析的形式化基础)
 2. [TaffyCC：C99 子集编译器](#2-taffycc一个-c99-子集编译器)
    - 2.1 [已实现的功能清单](#21-已实现的功能清单)
-   - 2.2 [核心特色：嵌套块级作用域](#22-核心特色嵌套块级作用域)
-   - 2.3 [尚未实现](#23-尚未实现未来扩展方向)
+   - 2.2 [核心特色一：嵌套块级作用域](#22-核心特色一嵌套块级作用域)
+   - 2.3 [核心特色二：结构体与后缀表达式](#23-核心特色二结构体与后缀表达式)
+   - 2.4 [尚未实现](#24-尚未实现未来扩展方向)
+   - 2.5 [开发与运行环境](#25-开发与运行环境)
 3. [系统架构](#3-系统架构)
 4. [词法分析实现](#4-词法分析实现)
 5. [语法分析实现](#5-语法分析实现)
@@ -66,6 +68,7 @@ TaffyCC 中每种 Token 的正规式定义如下：
 | `KwContinue` | `continue\b` | $\{\texttt{"continue"}\}$ |
 | `KwPutchar` | `putchar\b` | $\{\texttt{"putchar"}\}$ |
 | `KwGetchar` | `getchar\b` | $\{\texttt{"getchar"}\}$ |
+| `KwStruct` | `struct\b` | $\{\texttt{"struct"}\}$ |
 
 **（2）运算符**
 
@@ -97,6 +100,7 @@ TaffyCC 中每种 Token 的正规式定义如下：
 | `IntLiteral` | `[0-9]+` | $\{d^n \mid n \geq 1, d \in \{0,\dots,9\}\}$ |
 | `FloatLiteral` | `[0-9]+\.[0-9]+` | $\{d^m . d^n \mid m,n \geq 1, d \in \{0,\dots,9\}\}$ |
 | `CharLiteral` | `'([^'\\] \| \\.)'` | $\{\texttt{'c'} \mid c \in \Sigma \setminus \{\texttt{'},\texttt{\textbackslash}\}\} \cup \{\texttt{'\textbackslash x'} \mid x \in \{n,t,r,\textbackslash,'\}\}$ |
+| `StringLiteral` | `"([^"\\]\|\\.)*"` | $\{\texttt{"} \cdot s \cdot \texttt{"} \mid s \in (\Sigma \setminus \{\texttt{"},\texttt{\textbackslash}\} \cup \{\texttt{\textbackslash}x \mid x \in \{n,t,r,\textbackslash,"\}\})^*\}$ |
 
 **（4）标识符**
 
@@ -111,6 +115,8 @@ TaffyCC 中每种 Token 的正规式定义如下：
 | `Semicolon` | `;` | `Comma` | `,` |
 | `LParen` | `\(` | `RParen` | `\)` |
 | `LBrace` | `\{` | `RBrace` | `\}` |
+| `LBracket` | `\[` | `RBracket` | `\]` |
+| `Dot` | `\.` | | |
 
 **（6）空白与注释（跳过，不产生 Token）**
 
@@ -136,9 +142,10 @@ while 未到达输入末尾:
 
 **正规式优先级（关键设计）**：由于正规式之间可能存在交集（如 `int` 同时匹配关键字 `int\b` 和标识符 `[a-zA-Z_][a-zA-Z0-9_]*`），必须按以下优先级排列：
 
-1. **关键字 > 标识符**：确保 `int` 被识别为 `KwInt` 而非 `Identifier`
+1. **关键字 > 标识符**：确保 `int`、`struct` 被识别为关键字而非 `Identifier`
 2. **双字符运算符 > 单字符运算符**：确保 `==` 不被拆成两个 `Assign`
-3. **浮点数 > 整数**：确保 `3.14` 不被拆为 `IntLiteral(3)` + `.` + `IntLiteral(14)`
+3. **字符串 > 其他字面量**：确保 `"hello"` 不被拆为单个字符 Error Token
+4. **浮点数 > 整数**：确保 `3.14` 不被拆为 `IntLiteral(3)` + `.` + `IntLiteral(14)`
 
 ### 1.2 语法分析的形式化基础
 
@@ -147,8 +154,8 @@ while 未到达输入末尾:
 TaffyCC 的语法使用**上下文无关文法（Context-Free Grammar, CFG）**描述。形式化定义为一个四元组 $G = (V_N, V_T, P, S)$：
 
 - **$V_N$（非终结符集合）**：`Program`, `TopLevel`, `FuncDecl`, `Stmt`, `Expr`, `AddExpr`, `MulExpr`, `PrimaryExpr` 等
-- **$V_T$（终结符集合）**：词法分析器产生的 38 种 Token
-- **$P$（产生式集合）**：共 43 条文法产生式（详见 §1.2.4）
+- **$V_T$（终结符集合）**：词法分析器产生的 43 种 Token
+- **$P$（产生式集合）**：共 47 条文法产生式（详见 §1.2.4）
 - **$S$（开始符号）**：`Program`
 
 #### 1.2.2 LL(1) 文法的判定
@@ -241,11 +248,17 @@ while (match('+') || match('-')) {       // E' → + T E' | - T E' | ε
 Program       → TopLevelList
 TopLevelList  → TopLevel TopLevelList | ε
 TopLevel      → Type id TopLevelTail
+              | struct id { StructFieldList } ;   /* 结构体定义 */
 TopLevelTail  → ( Params ) Block              /* 函数定义 */
               | VarInit MoreVarDef ;           /* 全局变量声明 */
 
 /* ========== 类型 ========== */
-Type → int | float | char | void
+Type → int | float | char | void | struct id
+
+/* ========== 结构体 ========== */
+StructFieldList → StructField StructFieldList | ε
+StructField     → Type [*] id [ArraySize] ;
+ArraySize       → [ IntLiteral ] | ε
 
 /* ========== 参数列表 ========== */
 Params     → ParamList | ε
@@ -322,12 +335,19 @@ MulTail  → * UnaryExpr MulTail | / UnaryExpr MulTail | % UnaryExpr MulTail | �
 UnaryExpr → ! UnaryExpr | - UnaryExpr | PrimaryExpr
 
 /* 第 8 层：基本表达式（最高优先级） */
-PrimaryExpr → id PrimaryTail
+PrimaryExpr → id PostfixChain
             | putchar ( Expr )
             | getchar ( )
-            | IntLiteral | FloatLiteral | CharLiteral
+            | IntLiteral | FloatLiteral | CharLiteral | StringLiteral
             | ( Expr )
-PrimaryTail → ( Args ) | ε
+            | { InitList }
+PostfixChain → PostfixOp PostfixChain | ε
+PostfixOp    → [ Expr ]               /* 数组下标 */
+             | . id                   /* 成员访问 */
+             | ( Args )               /* 函数调用 */
+             | ++                     /* 后缀自增 */
+InitList     → Expr MoreInitValues | ε
+MoreInitValues → , Expr MoreInitValues | ε
 
 /* ========== 函数参数 ========== */
 Args → Expr MoreArgs
@@ -368,8 +388,9 @@ TaffyCC 并非实现完整的 C99 标准，而是选取了一个**精心设计�
 | `float` | `float`（IEEE 754 单精度） | `float` | 浮点运算 |
 | `char` | `char`（8 位） | `i8` | 支持转义 `\n \t \r \\ \'` |
 | `void` | `void` | `void` | 无返回值函数 |
+| `struct` | `struct`（C 风格结构体） | `[N x i8]` 字节数组 | 支持多字段、嵌套初始化、成员访问 |
 
-所有类型均为**标量类型**，暂不支持数组、指针、结构体等聚合类型。
+结构体类型以 `[N x i8]` 字节数组形式分配（N = 各字段大小之和），通过 GEP 计算字节偏移实现成员访问。支持指针字段（8 字节）和数组字段的嵌套初始化。
 
 #### 2.1.2 运算符（含优先级与结合性）
 
@@ -385,15 +406,17 @@ TaffyCC 完整实现了 C 语言的运算符优先级体系（从低到高共 8 
 | 6 | `+` `-` | 左结合 | 加减 |
 | 7 | `*` `/` `%` | 左结合 | 乘除模 |
 | 8 | `!` `-`（一元） | 右结合 | 逻辑非、算术取负 |
+| 9 | `++`（后缀） | — | 后缀自增，等价于 `x = x + 1` |
 
-赋值运算符的**右结合性**通过 `parseExpression()` 自递归实现，其他运算符的左结合性通过 while 循环累加实现（详见 §1.2.3）。
+赋值运算符的**右结合性**通过 `parseExpression()` 自递归实现，其他运算符的左结合性通过 while 循环累加实现（详见 §1.2.3）。后缀 `++` 通过 `parsePostfix()` 前瞻检查两个连续 `+` Token 实现，语义上转换为 `AssignExpr`。
 
 #### 2.1.3 语句
 
 | 语句类别 | 语法形式 | 实现状态 |
 |----------|---------|---------|
 | **复合语句** | `{ ... }` | ✅ 支持嵌套，每个 `{}` 引入新作用域 |
-| **变量声明** | `Type name;` 或 `Type name = expr;` | ✅ 支持逗号分隔多变量声明 |
+| **变量声明** | `Type name;` 或 `Type name = expr;` | ✅ 支持逗号分隔多变量声明，支持 struct 类型 |
+| **结构体变量** | `struct S v = {val1, val2, ...};` | ✅ 支持嵌套初始化列表 |
 | **赋值** | `lvalue = expr;` | ✅ 左值限定为已有标识符 |
 | **if** | `if (cond) stmt` 或 `if (cond) stmt else stmt` | ✅ 支持嵌套和 else-if 链 |
 | **for** | `for (init; cond; iter) stmt` | ✅ 三种子句均可省略 |
@@ -411,6 +434,7 @@ TaffyCC 完整实现了 C 语言的运算符优先级体系（从低到高共 8 
 | 前向引用 | ✅ 函数可调用定义在后面的函数 |
 | 参数遮蔽全局变量 | ✅ 函数参数可遮蔽同名全局变量 |
 | 内建函数 | `putchar(expr)` 输出字符、`getchar()` 读取字符 |
+| 外部函数 | `printf(fmt, ...)` 通过 libc 链接（同 putchar 机制） |
 
 #### 2.1.5 字面量
 
@@ -419,6 +443,7 @@ TaffyCC 完整实现了 C 语言的运算符优先级体系（从低到高共 8 
 | 整数字面量 | `0`, `42`, `999` | 十进制 |
 | 浮点数字面量 | `3.14`, `0.5` | 必须有小数点 |
 | 字符字面量 | `'A'`, `'\n'`, `'\\'` | 支持 5 种转义序列 |
+| 字符串字面量 | `"hello"`, `"%d\n"` | 支持转义序列，映射为 LLVM 全局常量 |
 
 #### 2.1.6 预处理与注释
 
@@ -427,7 +452,7 @@ TaffyCC 完整实现了 C 语言的运算符优先级体系（从低到高共 8 
 | `//` 单行注释 | ✅ 自动跳过 |
 | `#include`, `#define` 等预处理指令 | ✅ 自动跳过整行（不展开） |
 
-### 2.2 核心特色：嵌套块级作用域
+### 2.2 核心特色一：嵌套块级作用域
 
 TaffyCC 的**作用域实现**是相比同类课程项目的显著特色。它不仅支持函数级作用域，还完整实现了 C 标准要求的嵌套块级作用域与变量遮蔽（Variable Shadowing）。
 
@@ -478,23 +503,49 @@ if (sum3 == 15) putchar('4');      // ✓ 外层 sum3 仍为 15
 // i 此时不可见（已随 for 作用域弹出）
 ```
 
-### 2.3 尚未实现（未来扩展方向）
+### 2.3 核心特色二：结构体与后缀表达式
+
+TaffyCC 支持 C 风格的结构体定义、初始化及成员访问，通过 **字节级布局计算 + GEP 偏移寻址** 实现。
+
+#### 2.3.1 结构体定义与布局
+
+```c
+struct student {
+    char *name;      // offset 0, size 8 (x86-64 指针)
+    int num;         // offset 8, size 4
+    int age;         // offset 12, size 4
+    int score[5];    // offset 16, size 20
+};
+```
+
+解析时记录每个字段的字节偏移和大小，总大小为各字段之和（上例中 36 字节）。结构体变量在 LLVM 中分配为 `[N x i8]` 字节数组，通过 `CreateGEP` 按字节偏移寻址每个字段。
+
+#### 2.3.2 后缀表达式链
+
+成员访问 (`.`) 和数组下标 (`[]`) 作为后缀运算符（Postfix Operator），与函数调用统一在 `parsePostfix()` 中处理：
+
+```
+Li.score[i]  →  SubscriptExpr(MemberExpr(Variable("Li"), "score"), Variable("i"))
+```
+
+代码生成时，`MemberExpr` 通过 GEP 定位到字段起始偏移并返回指针，`SubscriptExpr` 在此基础上再做 GEP 偏移并 load。后缀 `++`（`i++`）通过前瞻检查两个连续 `+` Token 与二元加法区分，语义等价于 `i = i + 1`。
+
+### 2.4 尚未实现（未来扩展方向）
 
 以下 C 语言特性在当前版本中**尚未实现**，作为未来扩展方向：
 
 | 类别 | 未实现特性 |
 |------|-----------|
-| **聚合类型** | 数组 `int arr[10]`、指针 `int *p`、结构体 `struct` |
+| **聚合类型** | 独立数组声明 `int arr[10]`（仅支持结构体内数组字段）、独立指针声明 `int *p`（仅支持结构体内指针字段） |
 | **存储类** | `const`、`static`、`extern` |
-| **运算符** | 自增 `++`/`--`、复合赋值 `+=` `-=` 等、位运算 `&` `\|` `^` `~` `<<` `>>` |
+| **运算符** | 自减 `--`、复合赋值 `+=` `-=` 等、位运算 `&` `\|` `^` `~` `<<` `>>` |
 | **控制流** | `do-while`、`switch-case`、`goto` |
 | **函数** | 函数指针、可变参数、前向声明（仅原型） |
 | **预处理** | `#include` 语义展开、宏定义 `#define`、条件编译 `#ifdef` |
 | **类型系统** | `double`、`long`、`unsigned`、类型检查/类型推断 |
-| **标准库** | 链接 libc 标准库函数 |
 | **调试** | DWARF 调试信息、gdb 源码级调试 |
 
-### 2.4 开发与运行环境
+### 2.5 开发与运行环境
 
 | 组件 | 版本/说明 |
 |------|----------|
@@ -503,6 +554,7 @@ if (sum3 == 15) putchar('4');      // ✓ 外层 sum3 仍为 15
 | LLVM | 14.x（IR 生成 + Pass 管线优化） |
 | 汇编器 | `llc-14`（LLVM IR → AT&T 汇编） |
 | 链接器 | `gcc -no-pie`（汇编 → ELF 可执行文件） |
+| 标准库链接 | GNU C Library (glibc)，通过 `gcc` 自动链接 |
 | 测试框架 | Google Test (gtest) |
 | 构建系统 | CMake 3.22+ |
 
@@ -571,31 +623,32 @@ test_parser → 链接 parser + GTest
 
 ```cpp
 enum class TokenKind {
-    // 关键字 (13个)
+    // 关键字 (14个)
     KwInt, KwFloat, KwChar, KwVoid,
     KwIf, KwElse, KwFor, KwWhile,
     KwReturn, KwBreak, KwContinue,
-    KwPutchar, KwGetchar,
+    KwPutchar, KwGetchar, KwStruct,
 
     // 运算符 (15个)
     Eq, Neq, Le, Ge, And, Or,
     Assign, Plus, Minus, Star, Slash, Percent,
     Lt, Gt, Not,
 
-    // 分隔符 (6个)
+    // 分隔符 (9个)
     Semicolon, Comma, LParen, RParen, LBrace, RBrace,
+    LBracket, RBracket, Dot,
 
-    // 字面量 (3个)
-    FloatLiteral, IntLiteral, CharLiteral,
+    // 字面量 (4个)
+    FloatLiteral, IntLiteral, CharLiteral, StringLiteral,
 
     // 其他
     Identifier, EndOfFile, Error
 };
 ```
 
-Token 值使用 `std::variant` 存储，支持 5 种类型：
+Token 值使用 `std::variant` 存储，支持 6 种类型：
 - `std::monostate` — 关键字/运算符/分隔符（无附加数据）
-- `std::string` — 标识符名
+- `std::string` — 标识符名、字符串字面量（已处理转义）
 - `int` — 整数字面量
 - `float` — 浮点数字面量
 - `char` — 字符字面量（已处理转义）
@@ -611,12 +664,13 @@ Token 值使用 `std::variant` 存储，支持 5 种类型：
         → #[^\n]*        // 预处理指令（#include 等被自动跳过）
 
 优先级 2: 关键字（使用 \b 单词边界避免误匹配）
-        → int\b, float\b, char\b, void\b, if\b, else\b, ...
+        → struct\b, int\b, float\b, char\b, void\b, if\b, else\b, ...
 
 优先级 3: 双字符运算符（必须在单字符之前，避免 == 被拆成两个 =）
         → ==  !=  <=  >=  &&  ||
 
-优先级 4: 字面量（浮点数必须在整数之前，避免 3.14 被拆成 3 和 .14）
+优先级 4: 字面量（字符串必须在其他字面量之前；浮点数在整数之前）
+        → "([^"\\]|\\.)*"  (字符串，支持转义)
         → [0-9]+\.[0-9]+   (浮点数)
         → [0-9]+            (整数)
         → '([^'\\]|\\.)'    (字符，支持转义)
@@ -625,7 +679,7 @@ Token 值使用 `std::variant` 存储，支持 5 种类型：
         → [a-zA-Z_][a-zA-Z0-9_]*
 
 优先级 6: 单字符运算符和分隔符
-        → = + - * / % < > ! ; , ( ) { }
+        → = + - * / % < > ! ; , ( ) { } [ ] .
 
 优先级 7: 错误回退
         → .  (匹配任意单个字符，标记为 Error)
@@ -738,7 +792,8 @@ class Parser {
 ```cpp
 std::unique_ptr<Stmt> Parser::parseStatement() {
     // 类型关键字开头 → 变量声明
-    if (check(KwInt) || check(KwFloat) || check(KwChar) || check(KwVoid))
+    if (check(KwInt) || check(KwFloat) || check(KwChar)
+        || check(KwVoid) || check(KwStruct))
         return parseVarDecl();
 
     // 标识符 + 下一个是 '=' → 赋值语句（需要前瞻 2 个 Token）
@@ -769,7 +824,9 @@ void Parser::synchronize() {
            tokens[pos].kind != EndOfFile)
         pos++;
     if (pos < tokens.size() && tokens[pos].kind == Semicolon)
-        pos++;  // 跳过分号
+        pos++;   // 跳过分号
+    else if (pos < tokens.size() && tokens[pos].kind == RBrace)
+        pos++;   // 跳过右花括号，避免死循环
 }
 ```
 
@@ -803,11 +860,15 @@ classDiagram
     Expr <|-- IntLiteral
     Expr <|-- FloatLiteral
     Expr <|-- CharLiteral
+    Expr <|-- StringLiteral
     Expr <|-- Variable
     Expr <|-- BinaryExpr
     Expr <|-- UnaryExpr
     Expr <|-- CallExpr
     Expr <|-- AssignExpr
+    Expr <|-- SubscriptExpr
+    Expr <|-- MemberExpr
+    Expr <|-- InitListExpr
 ```
 
 ### 6.2 Visitor 模式
@@ -825,7 +886,7 @@ public:
     virtual void visit(VarDeclStmt&)   = 0;
     virtual void visit(IfStmt&)        = 0;
     virtual void visit(ForStmt&)       = 0;
-    // ... 共 21 个 visit 方法
+    // ... 共 25 个 visit 方法
 };
 ```
 
@@ -1146,13 +1207,13 @@ system("gcc output.s -o output -no-pie");
 
 **为什么使用 `-no-pie`？** GCC 默认生成 PIE（Position Independent Executable）需要 `crtbeginS.o` 等启动文件，而 `-no-pie` 生成传统 ELF，避免链接时缺少启动文件的错误。
 
-### 7.6 内建 I/O：putchar 与 getchar
+### 7.6 外部函数：putchar / getchar / printf
 
 TaffyCC 只实现了 `putchar(ch)` 和 `getchar()` 两个 I/O 原语。它们并非在 TaffyCC 内部实现，而是以**外部函数声明**的方式委托给 C 标准库（libc）。
 
 #### 7.6.1 实现原理：外部函数声明
 
-在 LLVM IR 层面，`putchar` 和 `getchar` 被声明为 `ExternalLinkage` 函数——即"此函数由外部提供，链接时从 libc 中解析"：
+在 LLVM IR 层面，`putchar`、`getchar` 和 `printf` 被声明为 `ExternalLinkage` 函数——即"此函数由外部提供，链接时从 libc 中解析"：
 
 ```cpp
 void LLVMCodeGen::declareBuiltins() {
@@ -1163,6 +1224,11 @@ void LLVMCodeGen::declareBuiltins() {
     // int getchar()
     auto* getTy = llvm::FunctionType::get(int32Ty(), {}, false);
     getcharFunc = module->getOrInsertFunction("getchar", getTy);
+
+    // int printf(const char*, ...)
+    auto* printfTy = llvm::FunctionType::get(int32Ty(),
+        {llvm::PointerType::get(charTy(), 0)}, true);
+    printfFunc = module->getOrInsertFunction("printf", printfTy);
 }
 ```
 
@@ -1171,6 +1237,7 @@ void LLVMCodeGen::declareBuiltins() {
 ```llvm
 declare i32 @putchar(i32)    ; 外部符号，链接时从 libc 解析
 declare i32 @getchar()       ; 外部符号，链接时从 libc 解析
+declare i32 @printf(i8*, ...) ; 外部符号，链接时从 libc 解析
 ```
 
 #### 7.6.2 调用时的类型适配
@@ -1486,38 +1553,40 @@ int main() {
 
 | 指标 | 数值 |
 |------|------|
-| 源代码行数 | ~1200 行 C++ |
-| AST 节点类型 | 21 个 |
-| Token 类型 | 38 个 |
-| 文法产生式 | 43 条 |
+| 源代码行数 | ~1500 行 C++ |
+| AST 节点类型 | 25 个 |
+| Token 类型 | 43 个 |
+| 文法产生式 | 47 条 |
 | 单元测试 | 90 个（全部通过） |
-| 支持的语言特性 | 类型系统、7层运算符、5种语句、递归函数、块级作用域 |
+| 支持的语言特性 | 类型系统、结构体、后缀表达式、9层运算符、5种语句、递归函数、块级作用域 |
 
 ### 10.2 技术亮点
 
-1. **严格 LL(1) 递归下降**：43 条产生式全部消除左递归，确保确定性的自顶向下解析，FIRST 集两两不相交
+1. **严格 LL(1) 递归下降**：47 条产生式全部消除左递归，确保确定性的自顶向下解析，FIRST 集两两不相交
 2. **嵌套块级作用域**：`vector<map>` 作用域栈实现变量遮蔽，精确模拟 C 语义（§2.2）
-3. **Visitor 模式 AST**：21 种节点类型，操作与数据分离，LLVM 代码生成和 AST 打印共享同一套 Visitor 接口
-4. **两遍函数翻译**：预声明 + 函数体生成，自然支持前向引用和递归调用
-5. **LLVM IR 代码生成**：生成标准的 SSA 形式 LLVM IR，支持完整的控制流（4 块 for 循环、条件分支、循环跳转）
-6. **天生支持代码优化**：借助 LLVM Pass 管线，从 `-O0` 到 `-O3` 一键切换，mem2reg/instcombine/inline 等 Pass 自动生效（§8）
-7. **自动类型转换**：char/int/float 混合运算时自动插入 LLVM 类型转换指令
-8. **错误恢复**：`synchronize()` 同步点策略确保遇到语法错误后继续解析，一次性报告多个错误
-9. **完善的测试**：90 个单元测试 + 综合正确性测试（10 项全部通过），覆盖正常路径和错误路径
+3. **结构体布局与成员访问**：字节级偏移计算 + GEP 寻址，支持嵌套初始化列表和 `a.b[i]` 后缀表达式链（§2.3）
+4. **后缀表达式链**：统一的 `parsePostfix()` 处理 `[ ]`、`.`、`( )`、`++`，支持链式组合如 `Li.score[i]`
+5. **Visitor 模式 AST**：25 种节点类型，操作与数据分离，LLVM 代码生成和 AST 打印共享同一套 Visitor 接口
+6. **两遍函数翻译**：预声明 + 函数体生成，自然支持前向引用和递归调用
+7. **外部函数声明**：`putchar`/`getchar`/`printf` 通过 LLVM `declare` + gcc 链接 libc 实现，零实现成本
+8. **LLVM IR 代码生成**：生成标准的 SSA 形式 LLVM IR，支持完整的控制流（4 块 for 循环、条件分支、循环跳转）
+9. **天生支持代码优化**：借助 LLVM Pass 管线，从 `-O0` 到 `-O3` 一键切换，mem2reg/instcombine/inline 等 Pass 自动生效（§8）
+10. **自动类型转换**：char/int/float 混合运算时自动插入 LLVM 类型转换指令，i1→i32 比较结果自动 zext
+11. **错误恢复**：`synchronize()` 同步点策略确保遇到语法错误后继续解析，一次性报告多个错误
+12. **完善的测试**：90 个单元测试 + 综合正确性测试（全部通过），覆盖正常路径和错误路径
 
 ### 10.3 未来扩展方向
 
 | 方向 | 描述 |
 |------|------|
-| **聚合类型** | 数组 `int arr[10]`、指针 `int *p`、结构体 `struct` |
-| **运算符扩展** | 自增 `++`/`--`、复合赋值 `+=` `-=` `*=`、位运算 `&` `\|` `^` |
+| **聚合类型增强** | 独立数组声明 `int arr[10]`、独立指针声明 `int *p` |
+| **运算符扩展** | 自减 `--`、复合赋值 `+=` `-=` `*=`、位运算 `&` `\|` `^` |
 | **控制流** | `do-while`、`switch-case` |
 | **短路求值** | `&&` 和 `\|\|` 用基本块跳转实现真正的短路语义 |
 | **类型系统增强** | `double`、`long`、`unsigned`、类型检查 Pass |
 | **预处理语义** | `#include` 文件展开、`#define` 宏定义、条件编译 |
 | **LLVM 优化集成** | Pass Manager 嵌入 TaffyCC，不依赖外部 llc 命令 |
 | **调试信息** | DWARF 调试信息生成，支持 gdb 源码级调试 |
-| **标准库链接** | 链接 libc，支持 `printf`、`scanf` 等标准函数 |
 | **更多后端** | ARM、RISC-V 目标平台（LLVM 天然支持交叉编译） |
 
 ### 10.4 心得体会

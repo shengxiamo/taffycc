@@ -25,6 +25,7 @@ std::string_view tokenKindName(taffycc::TokenKind kind) {
         case KwContinue: return "KwContinue";
         case KwPutchar:  return "KwPutchar";
         case KwGetchar:  return "KwGetchar";
+        case KwStruct:   return "KwStruct";
         case Eq:         return "Eq";
         case Neq:        return "Neq";
         case Le:         return "Le";
@@ -46,9 +47,13 @@ std::string_view tokenKindName(taffycc::TokenKind kind) {
         case RParen:     return "RParen";
         case LBrace:     return "LBrace";
         case RBrace:     return "RBrace";
+        case LBracket:   return "LBracket";
+        case RBracket:   return "RBracket";
+        case Dot:        return "Dot";
         case FloatLiteral: return "FloatLiteral";
         case IntLiteral:   return "IntLiteral";
         case CharLiteral:  return "CharLiteral";
+        case StringLiteral: return "StringLiteral";
         case Identifier:   return "Identifier";
         case EndOfFile:    return "EndOfFile";
         case Error:        return "Error";
@@ -156,6 +161,7 @@ int main(int argc, char* argv[]) {
     }
 
     taffycc::LLVMCodeGen cg("taffycc");
+    cg.setStructDefs(&parser.getStructDefs());
     cg.generate(*program);
 
     // ---- 写 .ll 文件 ----

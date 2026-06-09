@@ -8,7 +8,23 @@
 #include "taffycc/ast.h"
 #include "taffycc/lexer.h"
 
+#include <map>
+
 namespace taffycc {
+
+// 结构体字段信息
+struct StructField {
+    std::string name;
+    TypeKind type;
+    int arraySize;  // 0 = 非数组
+    int offset;     // 字节偏移
+};
+
+struct StructInfo {
+    std::string name;
+    std::vector<StructField> fields;
+    int totalSize;
+};
 
 class Parser {
 public:
@@ -21,10 +37,20 @@ public:
     [[nodiscard]] bool hasErrors() const { return !errors.empty(); }
     [[nodiscard]] const std::vector<std::string>& getErrors() const { return errors; }
 
+    /// 结构体布局查询（供 codegen 使用）
+    [[nodiscard]] const StructInfo* getStructInfo(const std::string& name) const {
+        auto it = structDefs.find(name);
+        return it != structDefs.end() ? &it->second : nullptr;
+    }
+    [[nodiscard]] const std::map<std::string, StructInfo>& getStructDefs() const {
+        return structDefs;
+    }
+
 private:
     const std::vector<Token>& tokens;
     size_t pos = 0;
     std::vector<std::string> errors;
+    std::map<std::string, StructInfo> structDefs;
 
     /// 记录错误（不抛异常）
     void error(const std::string& msg);
@@ -40,6 +66,8 @@ private:
 
     // 递归下降解析函数
     TypeKind parseType();
+    std::string parseStructType();  // 解析 struct TypeName，记录类型名
+    void parseStructDef();          // 解析 struct 定义
     void parseTopLevel(Program& prog);
     std::vector<Param> parseParams();
 
@@ -65,6 +93,8 @@ private:
     std::unique_ptr<Expr> parseMultiplicative();
     std::unique_ptr<Expr> parseUnary();
     std::unique_ptr<Expr> parsePrimary();
+    std::unique_ptr<Expr> parsePostfix(std::unique_ptr<Expr> base);  // [], ., ()
+    std::unique_ptr<Expr> parseInitList();  // { ... }
 };
 
 } // taffycc

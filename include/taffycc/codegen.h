@@ -8,6 +8,7 @@
 #define CODEGEN_H
 
 #include "taffycc/ast.h"
+#include "taffycc/parser.h"
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -35,6 +36,11 @@ public:
     /// 打印 IR 到 ostream
     void printIR(std::ostream& os);
 
+    /// 设置结构体布局信息（从 parser 获取）
+    void setStructDefs(const std::map<std::string, StructInfo>* defs) {
+        structDefs = defs;
+    }
+
 private:
     // ---- LLVM 基础设施 ----
     std::unique_ptr<llvm::LLVMContext> ctx;
@@ -45,6 +51,10 @@ private:
     // 每个作用域是一个独立的 map；查找时从内向外
     std::vector<std::map<std::string, llvm::AllocaInst*>> scopes;
     std::map<std::string, llvm::GlobalVariable*> globalVars;
+
+    // 结构体变量: 变量名 → {alloca, structName}
+    std::map<std::string, std::pair<llvm::AllocaInst*, std::string>> structVars;
+    const std::map<std::string, StructInfo>* structDefs = nullptr;
 
     void pushScope() { scopes.emplace_back(); }
     void popScope()  { if (!scopes.empty()) scopes.pop_back(); }
@@ -63,6 +73,9 @@ private:
         }
         return nullptr;
     }
+
+    /// 获取结构体字段的字节偏移
+    int getFieldOffset(const std::string& structName, const std::string& fieldName);
 
     // ---- 上下文 ----
     llvm::Function*  currentFunction = nullptr;
@@ -89,10 +102,11 @@ private:
     void setLast(llvm::Value* v) { lastValue = v; }
     llvm::Value* popLast() { auto v = lastValue; lastValue = nullptr; return v; }
 
-    /// 声明外部函数 putchar / getchar
+    /// 声明外部函数 putchar / getchar / printf
     void declareBuiltins();
     llvm::FunctionCallee putcharFunc;
     llvm::FunctionCallee getcharFunc;
+    llvm::FunctionCallee printfFunc;
 
     // ======== Visitor 方法 ========
 
@@ -121,6 +135,10 @@ private:
     void visit(UnaryExpr&     u) override;
     void visit(CallExpr&      c) override;
     void visit(AssignExpr&    a) override;
+    void visit(StringLiteral& s) override;
+    void visit(SubscriptExpr& s) override;
+    void visit(MemberExpr&    m) override;
+    void visit(InitListExpr&  il) override;
 };
 
 } // namespace taffycc
