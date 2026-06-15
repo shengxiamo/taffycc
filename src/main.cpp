@@ -187,8 +187,8 @@ int main(int argc, char* argv[]) {
     }
 
     // ---- 清理中间文件 ----
-    std::remove(llFile.c_str());
-    std::remove(sFile.c_str());
+    // std::remove(llFile.c_str());
+    // std::remove(sFile.c_str());
 
     std::cout << "Compiled: " << srcFile << " → " << outFile
               << "  [-O" << optLevel << "]" << std::endl;
