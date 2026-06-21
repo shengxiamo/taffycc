@@ -114,6 +114,7 @@ private:
     void visit(Program&       p) override;
     void visit(FuncDecl&      f) override;
     void visit(GlobalVarDecl& g) override;
+    void visit(StructDecl&    s) override;
 
     // 语句
     void visit(BlockStmt&     b) override;

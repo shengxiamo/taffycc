@@ -41,6 +41,7 @@ public:
     virtual void visit(class Program&)       = 0;
     virtual void visit(class FuncDecl&)      = 0;
     virtual void visit(class GlobalVarDecl&) = 0;
+    virtual void visit(class StructDecl&)    = 0;
 
     // --- 语句 ---
     virtual void visit(class BlockStmt&)     = 0;
@@ -86,6 +87,15 @@ public:
 struct Param {
     TypeKind type;
     std::string name;
+};
+
+// 结构体字段定义（同时用于 AST 和结构布局信息）
+struct StructField {
+    TypeKind type;
+    std::string structName;
+    std::string name;
+    int arraySize = 0;  // 0 = 非数组
+    int offset = 0;     // 字节偏移
 };
 
 // ============================================================
@@ -251,10 +261,12 @@ public:
 class VarDeclStmt final : public Stmt {
 public:
     TypeKind type;
+    std::string structName;
     std::string name;
     std::unique_ptr<Expr> init;   // VarInit → = Expr | ε  (nullptr = 无初始化)
-    VarDeclStmt(TypeKind t, std::string n, std::unique_ptr<Expr> i = nullptr)
-        : type(t), name(std::move(n)), init(std::move(i)) {}
+    VarDeclStmt(TypeKind t, std::string n, std::unique_ptr<Expr> i = nullptr,
+                std::string sn = {})
+        : type(t), structName(std::move(sn)), name(std::move(n)), init(std::move(i)) {}
     void accept(ASTVisitor& v) override { v.visit(*this); }
 };
 
@@ -363,10 +375,24 @@ public:
 class GlobalVarDecl final : public TopLevel {
 public:
     TypeKind type;
+    std::string structName;
     std::string name;
     std::unique_ptr<Expr> init;             // VarInit → = Expr | ε
-    GlobalVarDecl(TypeKind t, std::string n, std::unique_ptr<Expr> i = nullptr)
-        : type(t), name(std::move(n)), init(std::move(i)) {}
+    GlobalVarDecl(TypeKind t, std::string n, std::unique_ptr<Expr> i = nullptr,
+                  std::string sn = {})
+        : type(t), structName(std::move(sn)), name(std::move(n)), init(std::move(i)) {}
+    void accept(ASTVisitor& v) override { v.visit(*this); }
+};
+
+// --- 结构体定义 ---
+// TopLevel → struct id { StructFieldList } ;
+
+class StructDecl final : public TopLevel {
+public:
+    std::string name;
+    std::vector<StructField> fields;
+    StructDecl(std::string n, std::vector<StructField> f)
+        : name(std::move(n)), fields(std::move(f)) {}
     void accept(ASTVisitor& v) override { v.visit(*this); }
 };
 
@@ -401,8 +427,16 @@ private:
             case TypeKind::Float: return "float";
             case TypeKind::Char:  return "char";
             case TypeKind::Void:  return "void";
+            case TypeKind::Struct:return "struct";
         }
         return "?";
+    }
+
+    static std::string typeDesc(TypeKind t, const std::string& structName = {}) {
+        if (t == TypeKind::Struct) {
+            return structName.empty() ? std::string("struct ?") : ("struct " + structName);
+        }
+        return typeName(t);
     }
 
     static const char* binOpName(BinaryOp op) {
@@ -446,9 +480,21 @@ private:
     }
 
     void visit(GlobalVarDecl& g) override {
-        pad(); out << "GlobalVarDecl '" << g.name << "' : " << typeName(g.type);
+        pad(); out << "GlobalVarDecl '" << g.name << "' : " << typeDesc(g.type, g.structName);
         if (g.init) { out << " =\n"; ++indent; g.init->accept(*this); --indent; }
         else out << "\n";
+    }
+
+    void visit(StructDecl& s) override {
+        pad(); out << "StructDecl '" << s.name << "'\n";
+        ++indent;
+        for (auto& field : s.fields) {
+            pad(); out << "StructField '" << field.name << "' : "
+                       << typeDesc(field.type, field.structName);
+            if (field.arraySize > 0) out << "[" << field.arraySize << "]";
+            out << " @offset " << field.offset << "\n";
+        }
+        --indent;
     }
 
     // ---- 语句 ----
@@ -459,7 +505,7 @@ private:
     }
 
     void visit(VarDeclStmt& v) override {
-        pad(); out << "VarDeclStmt '" << v.name << "' : " << typeName(v.type);
+        pad(); out << "VarDeclStmt '" << v.name << "' : " << typeDesc(v.type, v.structName);
         if (v.init) { out << " =\n"; ++indent; v.init->accept(*this); --indent; }
         else out << "\n";
     }

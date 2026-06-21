@@ -12,14 +12,6 @@
 
 namespace taffycc {
 
-// 结构体字段信息
-struct StructField {
-    std::string name;
-    TypeKind type;
-    int arraySize;  // 0 = 非数组
-    int offset;     // 字节偏移
-};
-
 struct StructInfo {
     std::string name;
     std::vector<StructField> fields;
@@ -67,7 +59,7 @@ private:
     // 递归下降解析函数
     TypeKind parseType();
     std::string parseStructType();  // 解析 struct TypeName，记录类型名
-    void parseStructDef();          // 解析 struct 定义
+    std::unique_ptr<StructDecl> parseStructDef();  // 解析 struct 定义
     void parseTopLevel(Program& prog);
     std::vector<Param> parseParams();
 

@@ -247,8 +247,10 @@ while (match('+') || match('-')) {       // E' → + T E' | - T E' | ε
 /* ========== 程序结构 ========== */
 Program       → TopLevelList
 TopLevelList  → TopLevel TopLevelList | ε
-TopLevel      → Type id TopLevelTail
-              | struct id { StructFieldList } ;   /* 结构体定义 */
+TopLevel      → FuncDecl
+              | GlobalVarDecl
+              | StructDecl
+StructDecl    → struct id { StructFieldList } ;   /* 结构体定义 */
 TopLevelTail  → ( Params ) Block              /* 函数定义 */
               | VarInit MoreVarDef ;           /* 全局变量声明 */
 
@@ -846,6 +848,7 @@ classDiagram
 
     TopLevel <|-- FuncDecl
     TopLevel <|-- GlobalVarDecl
+    TopLevel <|-- StructDecl
 
     Stmt <|-- BlockStmt
     Stmt <|-- VarDeclStmt
@@ -886,7 +889,7 @@ public:
     virtual void visit(VarDeclStmt&)   = 0;
     virtual void visit(IfStmt&)        = 0;
     virtual void visit(ForStmt&)       = 0;
-    // ... 共 25 个 visit 方法
+    // ... 共 26 个 visit 方法
 };
 ```
 

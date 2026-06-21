@@ -68,7 +68,8 @@ Token Parser::advance() {
     return tokens[pos++];
 }
 
-bool Parser::check(TokenKind kind) const {
+bool Parser::
+check(TokenKind kind) const {
     return pos < tokens.size() && tokens[pos].kind == kind;
 }
 
@@ -106,7 +107,7 @@ std::string Parser::parseStructType() {
 }
 
 // 解析 struct 定义: struct id { fields... } ;
-void Parser::parseStructDef() {
+std::unique_ptr<StructDecl> Parser::parseStructDef() {
     // 'struct' 已被消费，当前在结构名
     if (!check(TokenKind::Identifier))
         throw std::runtime_error("Expected struct name");
@@ -121,7 +122,12 @@ void Parser::parseStructDef() {
 
     while (!check(TokenKind::RBrace) && !check(TokenKind::EndOfFile)) {
         StructField field;
-        field.type = parseType();  // 字段类型（可能是 struct）
+        if (check(TokenKind::KwStruct)) {
+            field.type = TypeKind::Struct;
+            field.structName = parseStructType();
+        } else {
+            field.type = parseType();  // 字段类型（可能是 struct）
+        }
 
         // 处理指针: Type *name
         bool isPointer = false;
@@ -136,7 +142,7 @@ void Parser::parseStructDef() {
         // 处理数组: name[size]
         field.arraySize = 0;
         if (match(TokenKind::LBracket)) {
-            if (!check(TokenKind::IntLiteral))
+            if (!check(TokenKind::IntLiteral))   // 只支持整数字面量
                 throw std::runtime_error("Expected array size");
             field.arraySize = advance().asInt();
             if (!match(TokenKind::RBracket))
@@ -160,10 +166,14 @@ void Parser::parseStructDef() {
     info.totalSize = offset;
     structDefs[name] = info;
 
+    auto decl = std::make_unique<StructDecl>(name, std::move(info.fields));
+
     if (!match(TokenKind::RBrace))
         throw std::runtime_error("Expected '}' at end of struct");
     if (!match(TokenKind::Semicolon))
         throw std::runtime_error("Expected ';' after struct definition");
+
+    return decl;
 }
 
 // ---------- 函数参数 ----------
@@ -211,7 +221,7 @@ void Parser::parseTopLevel(Program& prog) {
             // 向前看：struct id { 是定义，struct id id 是变量声明
             if (pos + 2 < tokens.size() && tokens[pos+2].kind == TokenKind::LBrace) {
                 advance(); // 消费 struct
-                parseStructDef();
+                prog.topLevels.push_back(parseStructDef());
                 return;
             }
         }
@@ -235,11 +245,22 @@ void Parser::parseTopLevel(Program& prog) {
             prog.topLevels.push_back(
                 std::make_unique<FuncDecl>(type, name, std::move(params), std::move(body)));
         } else {
+            std::string structName;
+            if (type == TypeKind::Struct) {
+                structName = name;
+                if (!check(TokenKind::Identifier)) {
+                    error("Expected variable name after struct type");
+                    synchronize();
+                    return;
+                }
+                name = advance().asString();
+            }
+
             std::unique_ptr<Expr> init = nullptr;
             if (match(TokenKind::Assign))
                 init = parseExpression();
             prog.topLevels.push_back(
-                std::make_unique<GlobalVarDecl>(type, name, std::move(init)));
+                std::make_unique<GlobalVarDecl>(type, name, std::move(init), structName));
 
             while (match(TokenKind::Comma)) {
                 if (!check(TokenKind::Identifier)) {
@@ -252,7 +273,7 @@ void Parser::parseTopLevel(Program& prog) {
                 if (match(TokenKind::Assign))
                     varInit = parseExpression();
                 prog.topLevels.push_back(
-                    std::make_unique<GlobalVarDecl>(type, varName, std::move(varInit)));
+                    std::make_unique<GlobalVarDecl>(type, varName, std::move(varInit), structName));
             }
             if (!match(TokenKind::Semicolon)) {
                 error("Expected ';' after declaration");
@@ -337,7 +358,14 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
 // VarDefList → VarDef MoreVarDef
 // 单变量返回 VarDeclStmt；多变量用 BlockStmt 包裹多条 VarDeclStmt
 std::unique_ptr<Stmt> Parser::parseVarDecl() {
-    TypeKind type = parseType();
+    TypeKind type;
+    std::string structName;
+    if (check(TokenKind::KwStruct)) {
+        type = TypeKind::Struct;
+        structName = parseStructType();
+    } else {
+        type = parseType();
+    }
     if (!check(TokenKind::Identifier))
         throw std::runtime_error("Expected variable name");
     std::string name = advance().asString();
@@ -354,12 +382,12 @@ std::unique_ptr<Stmt> Parser::parseVarDecl() {
     if (!check(TokenKind::Comma)) {
         if (!match(TokenKind::Semicolon))
             throw std::runtime_error("Expected ';' or ',' after variable declaration");
-        return std::make_unique<VarDeclStmt>(type, name, std::move(init));
+        return std::make_unique<VarDeclStmt>(type, name, std::move(init), structName);
     }
 
     // 多变量声明：打包成 BlockStmt
     std::vector<std::unique_ptr<Stmt>> decls;
-    decls.push_back(std::make_unique<VarDeclStmt>(type, name, std::move(init)));
+    decls.push_back(std::make_unique<VarDeclStmt>(type, name, std::move(init), structName));
 
     // MoreVarDef → , VarDef MoreVarDef | ε
     while (match(TokenKind::Comma)) {
@@ -373,7 +401,7 @@ std::unique_ptr<Stmt> Parser::parseVarDecl() {
             else
                 varInit = parseExpression();
         }
-        decls.push_back(std::make_unique<VarDeclStmt>(type, varName, std::move(varInit)));
+        decls.push_back(std::make_unique<VarDeclStmt>(type, varName, std::move(varInit), structName));
     }
 
     if (!match(TokenKind::Semicolon))

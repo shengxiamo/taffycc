@@ -91,6 +91,27 @@ void LLVMCodeGen::visit(Program& p) {
 }
 
 void LLVMCodeGen::visit(GlobalVarDecl& g) {
+    if (g.type == TypeKind::Struct) {
+        if (!structDefs) throw std::runtime_error("No struct definitions available");
+
+        std::string structName = g.structName;
+        if (structName.empty() && structDefs->size() == 1)
+            structName = structDefs->begin()->first;
+
+        auto it = structDefs->find(structName);
+        if (it == structDefs->end())
+            throw std::runtime_error("Unknown struct type");
+
+        auto* arrayTy = llvm::ArrayType::get(charTy(), it->second.totalSize);
+        auto* gv = new llvm::GlobalVariable(
+            *module, arrayTy, false,
+            llvm::GlobalValue::InternalLinkage,
+            llvm::Constant::getNullValue(arrayTy),
+            g.name);
+        globalVars[g.name] = gv;
+        return;
+    }
+
     auto* init = g.init
         ? llvm::ConstantInt::get(toLLVMType(g.type), 0)  // 占位，真正初始化在下面
         : llvm::Constant::getNullValue(toLLVMType(g.type));
@@ -113,6 +134,10 @@ void LLVMCodeGen::visit(GlobalVarDecl& g) {
             gv->setInitializer(cf);
         // 非编译时常量留待运行时初始化（简化处理）
     }
+}
+
+void LLVMCodeGen::visit(StructDecl&) {
+    // 结构体定义只提供布局信息，不直接生成 IR 指令。
 }
 
 void LLVMCodeGen::visit(FuncDecl& f) {
@@ -175,11 +200,9 @@ void LLVMCodeGen::visit(VarDeclStmt& v) {
         // 结构体变量：分配 i8 数组
         if (!structDefs) throw std::runtime_error("No struct definitions available");
 
-        // 查找结构体名（从初始化列表推断）
-        std::string structName;
-        if (structDefs->size() == 1) {
+        std::string structName = v.structName;
+        if (structName.empty() && structDefs->size() == 1)
             structName = structDefs->begin()->first;
-        }
 
         auto it = structDefs->find(structName);
         if (it == structDefs->end())
