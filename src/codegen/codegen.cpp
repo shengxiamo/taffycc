@@ -76,12 +76,13 @@ void LLVMCodeGen::declareBuiltins() {
 void LLVMCodeGen::visit(Program& p) {
     // 第一遍：收集所有函数名，用于提前声明（支持前向引用）
     for (auto& tl : p.topLevels) {
-        if (auto* f = dynamic_cast<FuncDecl*>(tl.get())) {
+        if (auto* f = dynamic_cast<FuncDecl*>(tl.get())) {   // 判断是否是函数声明
+            // 收集参数类型，创建 LLVM 函数类型
             std::vector<llvm::Type*> paramTypes;
             for (auto& param : f->params)
                 paramTypes.push_back(toLLVMType(param.type));
             auto* ft = llvm::FunctionType::get(toLLVMType(f->returnType), paramTypes, false);
-            llvm::Function::Create(ft, llvm::Function::ExternalLinkage, f->name, module.get());
+            llvm::Function::Create(ft, llvm::Function::ExternalLinkage, f->name, module.get());  
         }
     }
 

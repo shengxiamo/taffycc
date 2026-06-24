@@ -351,6 +351,7 @@ public:
 // ============================================================
 
 class TopLevel : public ASTNode {};
+// TopLevel      → FuncDecl | GlobalVarDecl | StructDecl
 
 // --- 函数定义 ---
 // FuncDef → Type id ( Params ) Block

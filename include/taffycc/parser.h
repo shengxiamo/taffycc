@@ -42,7 +42,7 @@ private:
     const std::vector<Token>& tokens;
     size_t pos = 0;
     std::vector<std::string> errors;
-    std::map<std::string, StructInfo> structDefs;
+    std::map<std::string, StructInfo> structDefs;  // name -> 
 
     /// 记录错误（不抛异常）
     void error(const std::string& msg);
